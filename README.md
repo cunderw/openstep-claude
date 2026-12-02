@@ -109,8 +109,10 @@ The launcher does these steps:
 - It sets `CLAUDE_CODE_GLOB_TIMEOUT_SECONDS=120` (you can override it).
 - It stops when root runs it with the `HOME` of another user. Files that root makes in `~/.claude` lock that user out.
   Run `claude` as the owner of `HOME`, or set `HOME` to a directory of root.
-- It sets the model IDs for the aliases `opus`, `sonnet` and `haiku`: `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`.
-  To change them, set `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` or `ANTHROPIC_DEFAULT_HAIKU_MODEL` in the environment.
+- It does not set model IDs. Anthropic's API gates newer models by client version. For a newer model, the server
+  answers "Claude Code 2.1.112 does not support this model; version 2.1.280 or newer is required".
+  So 2.1.112 uses its built-in defaults: `opus` is `claude-opus-4-7`, `sonnet` is `claude-sonnet-4-6`,
+  and `haiku` is `claude-haiku-4-5-20251001`. We do not fake the client version.
 - It sets `NXNODE_EXIT_LOG` to `$HOME/.claude/nxnode-exit.log` (you can override it).
 [openstep-dotfiles](https://github.com/cunderw/openstep-dotfiles) contains the bash setup.
 

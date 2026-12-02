@@ -10,10 +10,6 @@ if [ "`id -u`" = 0 ] && [ -d "$HOME" ]; then
     exit 1
   fi
 fi
-# Model aliases (opus, sonnet, haiku) map to these IDs. Set a variable in the environment to change it.
-ANTHROPIC_DEFAULT_OPUS_MODEL=${ANTHROPIC_DEFAULT_OPUS_MODEL:-claude-opus-5-5}; export ANTHROPIC_DEFAULT_OPUS_MODEL
-ANTHROPIC_DEFAULT_SONNET_MODEL=${ANTHROPIC_DEFAULT_SONNET_MODEL:-claude-sonnet-5-5}; export ANTHROPIC_DEFAULT_SONNET_MODEL
-ANTHROPIC_DEFAULT_HAIKU_MODEL=${ANTHROPIC_DEFAULT_HAIKU_MODEL:-claude-haiku-5-5}; export ANTHROPIC_DEFAULT_HAIKU_MODEL
 # A silent exit leaves a line (exit code and caller) in this file.
 NXNODE_EXIT_LOG=${NXNODE_EXIT_LOG:-$HOME/.claude/nxnode-exit.log}; export NXNODE_EXIT_LOG
 PATH=/usr/local/lib/claude/bin:/usr/local/bin:$PATH; export PATH
