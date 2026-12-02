@@ -1,5 +1,5 @@
 // globals.js: Node and web globals (process, Buffer, timers, URL, streams, fetch, crypto, console).
-import { Buffer } from "buffer/index.js";
+import { Buffer } from "./buffer.js";
 import * as WS from "web-streams-polyfill";
 import process from "./process.js";
 import * as timers from "./timers.js";

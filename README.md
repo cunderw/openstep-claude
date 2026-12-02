@@ -176,6 +176,33 @@ In the guest, `rg.js` with the fixed `readdir` matched ripgrep in 15 of 15 cases
 Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync` for DIR.
 `xtest/readdir-entry.js DIR` checks `fs.readdirSync` and `withFileTypes` (bundle it with `NX_ENTRY`).
 
+## Status (2026-12-02)
+
+- On the Mac, `build/mac/nxnode build/claude.mjs -p "..."` answers with a Max login.
+- In the guest, interactive login works with a Max login (OAuth URL and "Paste code").
+  The REPL works, and model turns with Opus 4.7 work.
+- Start-up in the guest takes about 12 s from bytecode.
+- Not done: the tool sweep in the guest. The sweep below ran on the Mac.
+
+## Tool status (2026-12-02)
+
+The sweep ran on the Mac with `build/mac/nxnode` and the haiku model. Grep and Glob ran through `rg.js`.
+
+| Tool | Result | Note |
+|---|---|---|
+| Read (text) | OK | Needed the `base64url` fix in the guest. |
+| Read (PNG up to 2000x2000 px) | OK | |
+| Read (PNG larger than 2000 px) | Fails | Resizing needs `sharp` (native). |
+| Read (PDF) | OK | |
+| Write, Edit | OK | |
+| Glob, Grep | OK | `rg.js` |
+| Bash | OK | |
+| TodoWrite | OK | |
+| NotebookEdit | OK | |
+| Agent/Task | OK | |
+| WebFetch | OK after a fix | The trust anchors did not have SSL.com TLS ECC Root CA 2022. |
+| MultiEdit, LS | n/a | Not in 2.1.112. |
+
 ## Notes
 
 - Native errors: quickjs-ng makes every `InternalError` uncatchable, and the process exits even inside `try`.
@@ -206,7 +233,10 @@ Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync
   and cli.js does. An ES class throws then, so the shim wraps these three in a Proxy that adds `new`.
 - Time zone: `Intl.DateTimeFormat().resolvedOptions().timeZone` uses `$TZ`. Without `$TZ`, it uses the target of
   `/etc/localtime` or `/etc/zoneinfo/localtime`. Without that link, it uses the current UTC offset as an `Etc/GMT` zone.
-
+- `base64url`: the `buffer` package (feross/buffer 6) does not know this encoding, and the Read tool failed with
+  "Unknown encoding: base64url". `shim/buffer.js` adds it as in Node. The global `Buffer` comes from this file.
+- Images: the Read tool reads images up to 2000x2000 px. A larger image fails, because cli.js resizes it with `sharp`.
+  `sharp` is a native module, and the guest does not have it.
 - Random numbers: OPENSTEP has no `/dev/random`. The generator mixes timing jitter with `$HOME/.nxnode-seed`
   (64 bytes, replaced on each start). Put 64 random bytes from the Mac there before the first start.
 - `http.createServer` works (OAuth callback server). Outgoing `http.request` is not supported. cli.js uses fetch.
@@ -226,11 +256,13 @@ The patch changes three quickjs-ng files (`cutils.h`, `quickjs-libc.c`, `quickjs
 platform checks: no pthreads, no threads, clock-based entropy, `sighandler_t` and `environ`, `st_atime` fields and no `closefrom`.
 It also makes the POSIX event loop fair: timer turns alternate with I/O turns, and ready fds are served round robin.
 
-`host/trust_anchors.h` contains public root CA certificates. It came from the macOS file `/etc/ssl/cert.pem`
-through BearSSL's `brssl ta`. To make it again:
+`host/trust_anchors.h` contains 181 public root CA certificates from the Mozilla CA bundle, made with BearSSL's `brssl ta`.
+The macOS file `/etc/ssl/cert.pem` does not have newer roots, for example SSL.com TLS ECC Root CA 2022
+(example.com and Cloudflare use it). So use the Mozilla bundle, for example from Homebrew `ca-certificates`
+or [curl's cacert.pem](https://curl.se/docs/caextract.html). To make the file again:
 
 ```sh
-third_party/bearssl/build/brssl ta /etc/ssl/cert.pem > host/trust_anchors.h
+third_party/bearssl/build/brssl ta "$(brew --prefix)/etc/ca-certificates/cert.pem" > host/trust_anchors.h
 ```
 
 ## Licence
