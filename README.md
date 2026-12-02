@@ -133,6 +133,8 @@ OPENSTEP Terminal.app has no UTF-8, so the user interface needs a Mac terminal o
   - `tlsstall.js HOST STALL_MS [PHASE]`: a TLS GET with the event loop blocked during the handshake.
 - `xtest/rejection-entry.js listener|late|none`: unhandled promise rejections (bundle it with `NX_ENTRY`).
   `listener` and `late` exit with code 0; `none` prints the stack and exits with code 1.
+- `xtest/spawnfile-entry.js SHELL 'COMMAND'`: the Bash tool pattern of cli.js. The child writes into a file that the
+  parent opened with `O_APPEND`, and the parent reads the file after the exit. Bundle it with `NX_ENTRY`.
 - `xtest/spawn-entry.js`: child_process with bash. Bundle it with
   `NX_ENTRY=xtest/spawn-entry.js NX_OUT=build/spawn-test.mjs node bin/bundle.mjs`.
 
@@ -181,8 +183,10 @@ Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync
 - On the Mac, `build/mac/nxnode build/claude.mjs -p "..."` answers with a Max login.
 - In the guest, interactive login works with a Max login (OAuth URL and "Paste code").
   The REPL works, and model turns with Opus 4.7 work.
+- On 2026-12-02, a logged-in guest run (haiku, as `me`) used Read, Bash and WebFetch, and they worked.
+  The Bash tool output was empty until the `fstat` fix (`/dev/fd`, see the notes).
 - Start-up in the guest takes about 12 s from bytecode.
-- Not done: the tool sweep in the guest. The sweep below ran on the Mac.
+- Not done: Grep and Glob in a guest model turn. The sweep below ran on the Mac.
 
 ## Tool status (2026-12-02)
 
@@ -220,6 +224,9 @@ The sweep ran on the Mac with `build/mac/nxnode` and the haiku model. Grep and G
 - OS name: `os.type()` returns `OPENSTEP`, and `os.version()` returns `OPENSTEP 4.2 (NeXT Mach 4.2)`.
   The environment block of the prompt thus shows "OS Version: OPENSTEP 4.2".
   `process.platform` stays `linux`, because code paths in cli.js depend on it.
+- `/dev/fd`: OPENSTEP has no `/dev/fd`, and qjs:os has no `fstat`. The shim's `fstatSync` used `/dev/fd/N`, so it
+  returned size 0 for every fd. The Bash tool reads its output file by size, so all its output was lost.
+  Now `openSync` records the path of each fd, `fstatSync` stats that path, and `lseek` gives the size of a regular file.
 - `NXNODE_EXIT_LOG=FILE` appends one record per `process.exit`: the time, the pid, the exit code, the stdio state
   and the caller. Use it to find the cause of a silent exit.
 - stdin: a `read()` that returns `EAGAIN` or `EINTR` is not the end of input. The shim waits for the next read event.

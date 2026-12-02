@@ -80,11 +80,19 @@ export function fstatSync(fd) {
   const r = nxFstat(fd);
   return r;
 }
+// The path of each fd that openSync opened. fstat needs it on OPENSTEP, which has no /dev/fd.
+const fdPaths = new Map();
 function nxFstat(fd) {
-  // qjs:os has no fstat; use the /dev/fd path where possible, else a regular-file guess.
-  const [st, err] = os.stat("/dev/fd/" + fd);
-  if (!err) return new Stats(st);
-  return new Stats({ dev: 0, ino: 0, mode: S_IFREG | 0o644, nlink: 1, uid: 0, gid: 0, rdev: 0, size: 0, atime: 0, mtime: 0, ctime: 0 });
+  // qjs:os has no fstat. Use /dev/fd where it exists, else the path that openSync recorded,
+  // else a regular-file guess. The size comes from lseek: the path can name another file now.
+  let [st, err] = os.stat("/dev/fd/" + fd);
+  if (err && fdPaths.has(fd)) [st, err] = os.stat(fdPaths.get(fd));
+  if (err) st = { dev: 0, ino: 0, mode: S_IFREG | 0o644, nlink: 1, uid: 0, gid: 0, rdev: 0, size: 0, atime: 0, mtime: 0, ctime: 0 };
+  if ((st.mode & S_IFMT) === S_IFREG) {
+    const cur = os.seek(fd, 0, std.SEEK_CUR);
+    if (cur >= 0) { const end = os.seek(fd, 0, std.SEEK_END); os.seek(fd, cur, std.SEEK_SET); if (end >= 0) st = { ...st, size: end }; }
+  }
+  return new Stats(st);
 }
 export function existsSync(p) { try { p = pathOf(p); } catch { return false; } return !os.stat(p)[1]; }
 export function accessSync(p, mode = 0) { p = pathOf(p); const r = nx.access(p, mode); if (r < 0) throw sysError(-r, "access", p); }
@@ -130,9 +138,10 @@ export function openSync(p, flags = "r", mode = 0o666) {
   const fd = os.open(p, fl, mode);
   if (fd < 0) throw sysError(-fd, "open", p);
   if (fl & 4 && os.isatty(fd)) nonBlockTtys.add(fd);
+  fdPaths.set(fd, p);
   return fd;
 }
-export function closeSync(fd) { nonBlockTtys.delete(fd); os.close(fd); }
+export function closeSync(fd) { nonBlockTtys.delete(fd); fdPaths.delete(fd); os.close(fd); }
 export function readSync(fd, buf, off = 0, len, pos) {
   if (typeof off === "object" && off !== null) ({ offset: off = 0, length: len, position: pos } = off);
   len ??= buf.byteLength - off;
