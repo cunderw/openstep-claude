@@ -30,7 +30,7 @@ index 2da3cc6..332e4fc 100644
      uint64_t x = js__gettimeofday_us() | 1;
      while (len > 0) {
 diff --git a/quickjs-libc.c b/quickjs-libc.c
-index 16f193b..5efb9f2 100644
+index 16f193b..03c9c47 100644
 --- a/quickjs-libc.c
 +++ b/quickjs-libc.c
 @@ -77,6 +77,11 @@ typedef sig_t sighandler_t;
@@ -45,7 +45,81 @@ index 16f193b..5efb9f2 100644
  #ifdef __sun
  typedef void (*sighandler_t)(int);
  extern char **environ;
-@@ -3277,7 +3282,7 @@ static JSValue js_os_stat(JSContext *ctx, JSValueConst this_val,
+@@ -2856,10 +2861,20 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
+ {
+     JSRuntime *rt = JS_GetRuntime(ctx);
+     JSThreadState *ts = js_get_thread_state(rt);
+-    int r, w, ret, nfds, min_delay, poll_nfds;
++    int r, w, ret, nfds, min_delay, poll_nfds, k, best, first;
+     JSOSRWHandler *rh;
+     struct list_head *el;
+     struct pollfd *pfd, *pfds, pfds_local[64];
++    /* nxnode: fairness between timers and I/O (single thread only).
++       Upstream runs one expired timer and returns without polling the fds, so a
++       program that always has an expired timer (a UI on a slow machine) never reads
++       its sockets; a TLS handshake then stalls until the server drops it. After a
++       timer turn, the next call polls the fds first without waiting. Upstream also
++       serves only the first ready fd in list order, so one busy fd starves the rest.
++       Here each call serves the ready fd with the next higher number after the fd
++       served last (round robin by fd number, which list reordering cannot defeat). */
++    static int io_turn;
++    static int last_fd = -1;
+ 
+     min_delay = timeout_ms;
+ 
+@@ -2880,11 +2895,16 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
+         }
+     }
+ 
+-    if (flags & JS_OS_POLL_RUN_TIMERS) {
++    if (io_turn) {
++        io_turn = 0;
++        min_delay = 0; /* poll the fds without waiting; timers run on the next call */
++    } else if (flags & JS_OS_POLL_RUN_TIMERS) {
+         if (js_os_run_timers(rt, ctx, ts, &min_delay))
+             return -1;
+-        if (min_delay == 0)
++        if (min_delay == 0) {
++            io_turn = 1;
+             return 0; // expired timer
++        }
+         if (min_delay < 0)
+             if (list_empty(&ts->os_rw_handlers) && list_empty(&ts->port_list))
+                 return -1; /* no more events */
+@@ -2957,9 +2977,31 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
+         ret = -1;
+         goto done;
+     }
+-    for (pfd = pfds; poll_nfds-- > 0; pfd++) {
++    best = -1; first = -1;
++    for (k = 0; k < poll_nfds; k++) {
++        pfd = &pfds[k];
++        rh = find_rh(ts, pfd->fd);
++        if (!rh)
++            continue;
++        r = (POLLERR|POLLHUP|POLLNVAL|POLLIN) * !JS_IsNull(rh->rw_func[0]);
++        w = (POLLERR|POLLHUP|POLLNVAL|POLLOUT) * !JS_IsNull(rh->rw_func[1]);
++        if (!((r | w) & pfd->revents))
++            continue;
++        if (first < 0 || pfd->fd < pfds[first].fd)
++            first = k;
++        if (pfd->fd > last_fd && (best < 0 || pfd->fd < pfds[best].fd))
++            best = k;
++    }
++    if (best < 0)
++        best = first;
++    for (k = 0; k < poll_nfds; k++) {
++        pfd = &pfds[k];
++        if (best >= 0 && k != best)
++            continue;
+         rh = find_rh(ts, pfd->fd);
+         if (rh) {
++            if (best >= 0)
++                last_fd = pfd->fd;
+             r = (POLLERR|POLLHUP|POLLNVAL|POLLIN) * !JS_IsNull(rh->rw_func[0]);
+             w = (POLLERR|POLLHUP|POLLNVAL|POLLOUT) * !JS_IsNull(rh->rw_func[1]);
+             if (r & pfd->revents) {
+@@ -3277,7 +3319,7 @@ static JSValue js_os_stat(JSContext *ctx, JSValueConst this_val,
                                    JS_NewInt64(ctx, st.st_blocks),
                                    JS_PROP_C_W_E);
  #endif
@@ -54,7 +128,7 @@ index 16f193b..5efb9f2 100644
          JS_DefinePropertyValueStr(ctx, obj, "atime",
                                    JS_NewInt64(ctx, (int64_t)st.st_atime * 1000),
                                    JS_PROP_C_W_E);
-@@ -3581,7 +3586,7 @@ static int my_execvpe(const char *filename, char **argv, char **envp)
+@@ -3581,7 +3623,7 @@ static int my_execvpe(const char *filename, char **argv, char **envp)
  
  static void (*js_os_exec_closefrom)(int);
  
@@ -63,7 +137,7 @@ index 16f193b..5efb9f2 100644
  
  static js_once_t js_os_exec_once = JS_ONCE_INIT;
  
-@@ -3747,7 +3752,7 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
+@@ -3747,7 +3789,7 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
  
      }
  

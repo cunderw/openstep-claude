@@ -1,6 +1,17 @@
 // fetch.js: WHATWG fetch over nx TCP + BearSSL TLS (HTTP/1.1, one connection per request).
 import * as nx from "nx";
-import { os, utf8Encode, utf8Decode, toU8 } from "./core.js";
+import { os, std, utf8Encode, utf8Decode, toU8 } from "./core.js";
+
+// NXNODE_NET_LOG=FILE appends one line per connection event (milliseconds since connect).
+const netLogPath = std.getenv("NXNODE_NET_LOG");
+let netLogFile = null;
+function netLog(conn, what) {
+  if (!netLogPath) return;
+  if (!netLogFile) netLogFile = std.open(netLogPath, "a");
+  if (!netLogFile) return;
+  netLogFile.puts(`${new Date().toISOString()} +${Date.now() - conn.t0}ms ${conn.host}:${conn.port} fd=${conn.fd} ${what}\n`);
+  netLogFile.flush();
+}
 
 // ---------- socket with optional TLS ----------
 
@@ -8,15 +19,17 @@ const ST_CLOSED = 1, ST_SENDREC = 2, ST_RECVREC = 4, ST_SENDAPP = 8, ST_RECVAPP 
 
 class Conn {
   constructor(host, port, tls) {
-    this.host = host; this.port = port;
+    this.host = host; this.port = port; this.t0 = Date.now(); this.fd = -1;
     this.onData = null; this.onEnd = null; this.onError = null;
     this.closed = false;
     this.outq = [];          // pending raw bytes for the socket
     this.appq = [];          // pending plaintext for TLS
     this.waitWritable = false;
+    this.sent = false;       // true once request bytes (plaintext) left this process
     const ips = /^\d+\.\d+\.\d+\.\d+$/.test(host) ? [host] : nx.resolve(host);
     this.fd = nx.tcpConnect(ips[0], port);
     this.tls = tls ? nx.tlsNew(host) : null;
+    netLog(this, "connected");
     os.setReadHandler(this.fd, () => { try { this._readable(); } catch (e) { this._fail(e); } });
     if (this.tls) this._pump();
   }
@@ -33,12 +46,15 @@ class Conn {
     os.setWriteHandler(this.fd, null);
     os.close(this.fd);
   }
-  _fail(e) { if (this.closed) return; this.close(); this.onError && this.onError(e); }
+  // An error before the caller sets onError (during the constructor or the first write) is kept
+  // in pendingError, so that the caller can still report it.
+  _fail(e) { if (this.closed) return; netLog(this, "error " + (e && (e.code || e.message))); this.close(); if (this.onError) this.onError(e); else this.pendingError = e; }
   _flush() {
     while (this.outq.length && !this.closed) {
       const u = this.outq[0];
       let n;
       try { n = nx.sockWrite(this.fd, u); } catch (e) { this._fail(e); return; }
+      if (!this.tls && n > 0) this.sent = true;
       if (n < u.length) {
         this.outq[0] = u.subarray(n);
         if (!this.waitWritable) {
@@ -55,6 +71,7 @@ class Conn {
     let d;
     try { d = nx.sockRead(this.fd, 16384); } catch (e) { this._fail(e); return; }
     if (d === undefined) return;
+    netLog(this, d === null ? "read EOF" : "read " + d.byteLength);
     if (d === null) {
       if (this.tls) this._pump();
       const end = this.onEnd;
@@ -77,7 +94,7 @@ class Conn {
       const st = nx.tlsState(this.tls);
       if (st & ST_CLOSED) {
         const err = nx.tlsError(this.tls);
-        if (err) { this._fail(new Error(`TLS error ${err} (${this.host})`)); return; }
+        if (err) { this._fail(Object.assign(new Error(`TLS error ${err} (${this.host})`), { code: "ERR_TLS", tlsError: err })); return; }
         const end = this.onEnd; this.close(); end && end(); return;
       }
       let progress = false;
@@ -88,6 +105,8 @@ class Conn {
       if ((st & ST_SENDAPP) && this.appq.length) {
         const u = this.appq[0];
         const n = nx.tlsWriteApp(this.tls, u);
+        if (n > 0 && !this.sent) netLog(this, "handshake done, request sent");
+        if (n > 0) this.sent = true;
         if (n >= u.length) this.appq.shift(); else this.appq[0] = u.subarray(n);
         progress = progress || n > 0;
       }
@@ -229,6 +248,10 @@ export class Response extends Body {
 
 // ---------- HTTP/1.1 exchange ----------
 
+const IDEMPOTENT = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
+const RETRY_CODES = new Set(["ECONNRESET", "EPIPE", "ECONNABORTED", "ETIMEDOUT", "ENOTCONN"]);
+const RETRY_DELAYS = [250, 1000];
+
 function httpExchange(req, url, bodyBytesOrStream) {
   return new Promise((resolve, reject) => {
     const tls = url.protocol === "https:";
@@ -248,7 +271,8 @@ function httpExchange(req, url, bodyBytesOrStream) {
     try { conn = new Conn(url.hostname, port, tls); }
     catch (e) {
       const err = new TypeError("fetch failed");
-      err.cause = Object.assign(e, { code: /ENOTFOUND/.test(e.message) ? "ENOTFOUND" : "ECONNREFUSED" });
+      err.cause = e;
+      if (!e.code) e.code = "ECONNREFUSED";
       reject(err); return;
     }
 
@@ -354,8 +378,12 @@ function httpExchange(req, url, bodyBytesOrStream) {
       }
       if (state === "body") processBody();
     };
+    // A failure before any response byte can be retried: always if no request byte left
+    // this process, else only for idempotent methods (see fetch()).
+    const beforeResponse = () => state === "head" && buf.length === 0;
+    const retryable = () => beforeResponse() && (!conn.sent || IDEMPOTENT.has(req.method));
     conn.onEnd = () => {
-      if (state === "head") { if (!settled) { settled = true; reject(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) })); } return; }
+      if (state === "head") { if (!settled) { settled = true; reject(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }), retryable: retryable() })); } return; }
       if (state === "body" && (chunked || remaining > 0)) {
         if (controller) { try { controller.error(Object.assign(new TypeError("terminated"), { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) })); } catch {} }
         state = "done";
@@ -366,10 +394,11 @@ function httpExchange(req, url, bodyBytesOrStream) {
     conn.onError = e => {
       signal.removeEventListener("abort", onAbort);
       const err = Object.assign(new TypeError("fetch failed"), { cause: e });
-      if (!settled) { settled = true; reject(err); }
+      if (!settled) { settled = true; err.retryable = retryable(); reject(err); }
       else if (controller && state !== "done") { try { controller.error(err); } catch {} }
       state = "done";
     };
+    if (conn.pendingError) conn.onError(conn.pendingError);
   });
 }
 
@@ -385,7 +414,17 @@ export async function fetch(input, init = {}) {
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new TypeError("fetch failed: unsupported protocol " + url.protocol);
   for (let hops = 0; ; hops++) {
-    const res = await httpExchange(req, url, bodyBytes ?? bodyStream);
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try { res = await httpExchange(req, url, bodyBytes ?? bodyStream); break; }
+      catch (e) {
+        // A reset or hang-up before any response byte: retry with a short delay (Node's undici
+        // does the same for idempotent requests). A streamed body cannot be sent again.
+        const again = e && e.retryable && RETRY_CODES.has(e.cause && e.cause.code) && !bodyStream && attempt < RETRY_DELAYS.length && !req.signal.aborted;
+        if (!again) throw e;
+        await new Promise(r => setTimeout(r, RETRY_DELAYS[attempt]));
+      }
+    }
     if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.has("location") && req.redirect !== "manual") {
       if (req.redirect === "error") throw new TypeError("fetch failed: redirect");
       if (hops >= 20) throw new TypeError("fetch failed: too many redirects");

@@ -48,29 +48,35 @@ function startReaper() {
   }, 20);
 }
 
+// Each pipe fd is closed exactly once, and never touched after that: the number can
+// belong to a new socket or file at once, and a second close or setReadHandler(fd, null)
+// would silently close or detach it (seen 2026-12-02: fetch sockets that never got data).
 function readerStream(fd) {
-  let reading = false;
+  let reading = false, closed = false;
+  const closeFd = () => { if (closed) return; closed = true; os.setReadHandler(fd, null); try { os.close(fd); } catch {} };
   const r = new Readable({
     read() {
-      if (reading) return;
+      if (reading || closed) return;
       reading = true;
       os.setReadHandler(fd, () => {
         const buf = new ArrayBuffer(65536);
         const n = os.read(fd, buf, 0, buf.byteLength);
-        if (n <= 0) { os.setReadHandler(fd, null); os.close(fd); reading = false; r.push(null); return; }
+        if (n <= 0) { closeFd(); reading = false; r.push(null); return; }
         if (!r.push(Buffer.from(buf, 0, n))) { os.setReadHandler(fd, null); reading = false; }
       });
     },
-    destroy(err, cb) { os.setReadHandler(fd, null); try { os.close(fd); } catch {} cb(err); },
+    destroy(err, cb) { closeFd(); cb(err); },
   });
   return r;
 }
 
 function writerStream(fd) {
+  let closed = false;
+  const closeFd = () => { if (closed) return; closed = true; try { os.close(fd); } catch {} };
   const w = new Writable({
-    write(chunk, enc, cb) { try { writeAll(fd, typeof chunk === "string" ? Buffer.from(chunk, enc) : chunk); cb(); } catch (e) { cb(e); } },
-    final(cb) { os.close(fd); cb(); },
-    destroy(err, cb) { try { os.close(fd); } catch {} cb(err); },
+    write(chunk, enc, cb) { if (closed) { cb(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })); return; } try { writeAll(fd, typeof chunk === "string" ? Buffer.from(chunk, enc) : chunk); cb(); } catch (e) { cb(e); } },
+    final(cb) { closeFd(); cb(); },
+    destroy(err, cb) { closeFd(); cb(err); },
   });
   return w;
 }
@@ -246,7 +252,8 @@ export function spawnSync(cmd, args, options) {
       os.sleep(10);
     }
   } catch (e) { error = e; }
-  for (let i = 0; i < 3; i++) if (fds[i] > 2) os.close(fds[i]);
+  // Close only the fds opened above; a numeric stdio entry is the caller's fd.
+  for (let i = 0; i < 3; i++) if (fds[i] > 2 && typeof stdio[i] !== "number") os.close(fds[i]);
   const read = i => {
     if (!files[i]) return null;
     const f = std.open(files[i], "rb");

@@ -38,9 +38,54 @@
 
 #define countof(a) (sizeof(a) / sizeof((a)[0]))
 
-static JSValue throw_errno(JSContext *ctx, const char *what)
+/* Node-style error name for an errno value. */
+static const char *errno_code(int e)
 {
-    return JS_ThrowInternalError(ctx, "%s: %s (errno %d)", what, strerror(errno), errno);
+    switch (e) {
+    case EBADF: return "EBADF";
+    case EPIPE: return "EPIPE";
+    case EINVAL: return "EINVAL";
+    case ECONNRESET: return "ECONNRESET";
+    case ECONNREFUSED: return "ECONNREFUSED";
+    case ECONNABORTED: return "ECONNABORTED";
+    case ETIMEDOUT: return "ETIMEDOUT";
+    case EHOSTUNREACH: return "EHOSTUNREACH";
+    case ENETUNREACH: return "ENETUNREACH";
+    case ENETDOWN: return "ENETDOWN";
+    case EADDRINUSE: return "EADDRINUSE";
+    case EADDRNOTAVAIL: return "EADDRNOTAVAIL";
+    case ENOTCONN: return "ENOTCONN";
+    case EMFILE: return "EMFILE";
+    case ENOBUFS: return "ENOBUFS";
+    default: return NULL;
+    }
+}
+
+/* Throws a catchable Error {message: "SYSCALL CODE", code, errno, syscall}.
+ * Never use JS_ThrowInternalError here: quickjs-ng makes every InternalError
+ * uncatchable, so JavaScript try/catch cannot see it and the process exits. */
+static JSValue throw_sys(JSContext *ctx, const char *syscall, int err, const char *code)
+{
+    char cbuf[16];
+    JSValue e = JS_NewError(ctx);
+    if (JS_IsException(e)) return e;
+    if (!code) code = errno_code(err);
+    if (!code) { snprintf(cbuf, sizeof cbuf, "E%d", err); code = cbuf; }
+    {
+        char msg[128];
+        snprintf(msg, sizeof msg, "%s %s", syscall, code);
+        JS_DefinePropertyValueStr(ctx, e, "message", JS_NewString(ctx, msg),
+                                  JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    }
+    JS_SetPropertyStr(ctx, e, "code", JS_NewString(ctx, code));
+    JS_SetPropertyStr(ctx, e, "errno", JS_NewInt32(ctx, err ? -err : 0));
+    JS_SetPropertyStr(ctx, e, "syscall", JS_NewString(ctx, syscall));
+    return JS_Throw(ctx, e);
+}
+
+static JSValue throw_errno(JSContext *ctx, const char *syscall)
+{
+    return throw_sys(ctx, syscall, errno, NULL);
 }
 
 static uint8_t *get_bytes(JSContext *ctx, JSValueConst v, size_t *len)
@@ -239,7 +284,7 @@ static JSValue nx_resolve(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     he = gethostbyname(host);
     JS_FreeCString(ctx, host);
     if (!he || he->h_addrtype != AF_INET)
-        return JS_ThrowInternalError(ctx, "getaddrinfo ENOTFOUND");
+        return throw_sys(ctx, "getaddrinfo", 0, "ENOTFOUND");
     arr = JS_NewArray(ctx);
     for (i = 0; he->h_addr_list[i]; i++) {
         struct in_addr a;
@@ -269,7 +314,7 @@ static JSValue nx_tcpConnect(JSContext *ctx, JSValueConst this_val, int argc, JS
         int e = errno;
         close(fd);
         errno = e;
-        return throw_errno(ctx, "connect ECONNREFUSED");
+        return throw_errno(ctx, "connect");
     }
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (char *)&one, sizeof one);
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
@@ -333,7 +378,7 @@ static JSValue nx_tcpListen(JSContext *ctx, JSValueConst this_val, int argc, JSV
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (char *)&one, sizeof one);
     if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(fd, 16) < 0) {
         int e = errno; close(fd); errno = e;
-        return throw_errno(ctx, "listen EADDRINUSE");
+        return throw_errno(ctx, "listen");
     }
     getsockname(fd, (struct sockaddr *)&sa, (void *)&alen);
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
@@ -396,7 +441,7 @@ static JSValue nx_tlsNew(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     if (!br_ssl_client_reset(&t->cc, sn, 0)) {
         JS_FreeCString(ctx, sn);
         js_free(ctx, t);
-        return JS_ThrowInternalError(ctx, "TLS reset failed");
+        return JS_ThrowTypeError(ctx, "TLS reset failed");
     }
     JS_FreeCString(ctx, sn);
     obj = JS_NewObjectClass(ctx, nx_tls_class_id);

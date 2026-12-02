@@ -97,7 +97,8 @@ export class Server extends EventEmitter {
     if (c < 0) return;
     let buf = new Uint8Array(0);
     os.setReadHandler(c, () => {
-      const d = nx.sockRead(c, 16384);
+      let d;
+      try { d = nx.sockRead(c, 16384); } catch { os.setReadHandler(c, null); os.close(c); return; }  // e.g. ECONNRESET
       if (d === undefined) return;
       if (d === null) { os.setReadHandler(c, null); os.close(c); return; }
       const m = new Uint8Array(buf.length + d.byteLength); m.set(buf); m.set(new Uint8Array(d), buf.length); buf = m;

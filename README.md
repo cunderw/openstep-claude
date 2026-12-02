@@ -118,6 +118,12 @@ OPENSTEP Terminal.app has no UTF-8, so the user interface needs a Mac terminal o
   `NXNODE_PLATFORM=darwin` makes cli.js use the Mac Keychain login (Mac tests only).
 - `xtest/smoke.js` and `xtest/math.js`: JavaScript number, date and math checks. Run them with `nxnode` in the guest and compare with the Mac.
 - `xtest/tls.js [HOST]`: TLS handshake and an HTTP GET.
+- Network tests (bundle the `*-entry.js` files with `NX_ENTRY=xtest/NAME.js NX_OUT=build/NAME.mjs node bin/bundle.mjs`):
+  - `hello-entry.js`: the two connectivity GETs of cli.js, in parallel.
+  - `starve-entry.js`, `starve2-entry.js`: fetch while an interval timer is always overdue (the event loop fix).
+  - `fdreuse-entry.js`: a fetch that reuses the fd number of a closed child pipe.
+  - `reset-entry.js URL...` with `rstserver.py PORT N`: fetch when the server resets the first N connections.
+  - `tlsstall.js HOST STALL_MS [PHASE]`: a TLS GET with the event loop blocked during the handshake.
 - `xtest/spawn-entry.js`: child_process with bash. Bundle it with
   `NX_ENTRY=xtest/spawn-entry.js NX_OUT=build/spawn-test.mjs node bin/bundle.mjs`.
 
@@ -145,14 +151,30 @@ Tests:
 - `xtest/rg-guest-cmp.sh` compares those outputs with ripgrep on a Mac copy of the same tree (set `RGCMP`).
   On 2026-12-02 all 15 guest outputs were byte-identical to ripgrep.
 
-## Known bug: os.readdir in the guest
+## os.readdir in the guest (fixed)
 
-`os.readdir` in the guest nxnode returns wrong names, so `fs.readdirSync` is wrong too.
+Older nxnode builds returned wrong names from `os.readdir`, so `fs.readdirSync` was wrong too.
 The sysroot `struct dirent` has `d_off` before `d_fileno`, but libc `readdir` returns the 4.3BSD `struct direct`.
-Each name therefore starts 4 bytes late.
-`rg.js` finds this fault and then reads the UFS directory file directly. On another file system `rg` exits 2.
+Each name therefore started 4 bytes late.
+
+The fix is in openstep-xtools: `nxcompat/include/dirent.h` sends every `readdir` call to `nx_readdir()`,
+which converts the entry. Rebuild nxcompat (`mkcompat`) and nxnode to get it. `os.readdir` then returns correct names.
+
+`rg.js` still checks for the fault. With an old nxnode, it reads the UFS directory file directly, and on another file system `rg` exits 2.
+With a fixed nxnode, it uses `os.readdir`.
+
+Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync` for DIR.
+`xtest/readdir-entry.js DIR` checks `fs.readdirSync` and `withFileTypes` (bundle it with `NX_ENTRY`).
 
 ## Notes
+
+- Native errors: quickjs-ng makes every `InternalError` uncatchable, and the process exits even inside `try`.
+  Never use `JS_ThrowInternalError` in native code. `nx` throws a plain `Error` with Node fields
+  (`message` "read ECONNRESET", `code`, `errno`, `syscall`).
+- Event loop: the quickjs-ng fork alternates timer turns and I/O turns in `quickjs-libc.c`, and it serves ready fds
+  round robin. Upstream starves sockets while a timer is overdue. A TLS handshake that stalls about 13 s is
+  dropped by the server.
+- `NXNODE_NET_LOG=FILE` appends one line per fetch connection event (connect, read, handshake, error) with times.
 
 - Random numbers: OPENSTEP has no `/dev/random`. The generator mixes timing jitter with `$HOME/.nxnode-seed`
   (64 bytes, replaced on each start). Put 64 random bytes from the Mac there before the first start.
@@ -163,7 +185,7 @@ Each name therefore starts 4 bytes late.
 
 | Dependency | Version | Licence | How you get it |
 |---|---|---|---|
-| [quickjs-ng](https://github.com/quickjs-ng/quickjs) | upstream commit `a36054a06bd66be22fc1d138e8b9a33791d8ac7e` plus the OPENSTEP changes (fork commit `622c89e`) | MIT | Git submodule `quickjs-ng/` ([cunderw/quickjs](https://github.com/cunderw/quickjs), branch `openstep`). Without git: `fetch-deps.sh` gets upstream and applies the patch. |
+| [quickjs-ng](https://github.com/quickjs-ng/quickjs) | upstream commit `a36054a06bd66be22fc1d138e8b9a33791d8ac7e` plus the OPENSTEP changes (fork commit `21e4636`) | MIT | Git submodule `quickjs-ng/` ([cunderw/quickjs](https://github.com/cunderw/quickjs), branch `openstep`). Without git: `fetch-deps.sh` gets upstream and applies the patch. |
 | [BearSSL](https://www.bearssl.org) | commit `7bea48e5e850ab4cafbe68d3765cdaba13a86d6f` | MIT | `fetch-deps.sh` |
 | musl 1.2.5, stb_sprintf | see openstep-xtools | MIT | openstep-xtools |
 | npm packages (esbuild, buffer, events, readable-stream and others) | `package-lock.json` | MIT and others | `npm ci` |
@@ -171,6 +193,7 @@ Each name therefore starts 4 bytes late.
 
 The patch changes three quickjs-ng files (`cutils.h`, `quickjs-libc.c`, `quickjs.c`). It adds `__NeXT__` to the
 platform checks: no pthreads, no threads, clock-based entropy, `sighandler_t` and `environ`, `st_atime` fields and no `closefrom`.
+It also makes the POSIX event loop fair: timer turns alternate with I/O turns, and ready fds are served round robin.
 
 `host/trust_anchors.h` contains public root CA certificates. It came from the macOS file `/etc/ssl/cert.pem`
 through BearSSL's `brssl ta`. To make it again:
