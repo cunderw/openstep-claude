@@ -183,6 +183,32 @@ process.on("newListener", (name) => {
   }
 });
 
+// Unhandled promise rejections, as in Node: nxnode's rejection tracker calls __nxOnRejection.
+// A rejection that is still unhandled when the current task ends goes to the 'unhandledRejection'
+// listeners. With no listener, the stack goes to fd 2 and the process exits with code 1.
+const pendingRejections = new Map();
+let rejectionCheck = false;
+function checkRejections() {
+  rejectionCheck = false;
+  for (const [promise, reason] of pendingRejections) {
+    pendingRejections.delete(promise);
+    if (process.listenerCount("unhandledRejection") > 0) {
+      try { process.emit("unhandledRejection", reason, promise); } catch {}
+      continue;
+    }
+    let text;
+    try { text = (reason && reason.stack) ? `${reason.stack}` : `${reason}`; } catch { text = "(unprintable reason)"; }
+    if (reason instanceof Error && text.indexOf(reason.message) < 0) text = `${reason.name}: ${reason.message}\n${text}`;
+    try { writeAll(2, `Unhandled promise rejection: ${text}\n`); } catch {}
+    process.exit(1);
+  }
+}
+globalThis.__nxOnRejection = (promise, reason, handled) => {
+  if (handled) { pendingRejections.delete(promise); return; }
+  pendingRejections.set(promise, reason);
+  if (!rejectionCheck) { rejectionCheck = true; os.setTimeout(checkRejections, 0); }
+};
+
 let stdout, stderr, stdin;
 Object.defineProperty(process, "stdout", { get: () => (stdout ??= makeWritable(1)), configurable: true });
 Object.defineProperty(process, "stderr", { get: () => (stderr ??= makeWritable(2)), configurable: true });

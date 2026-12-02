@@ -28,6 +28,23 @@ static void rejection_tracker(JSContext *ctx, JSValueConst promise, JSValueConst
                               bool is_handled, void *opaque)
 {
     const char *s;
+    JSValue global, hook;
+    /* The shim (process.js) defines __nxOnRejection. It reports a rejection that is still
+       unhandled at the end of the current task, as Node does. */
+    global = JS_GetGlobalObject(ctx);
+    hook = JS_GetPropertyStr(ctx, global, "__nxOnRejection");
+    JS_FreeValue(ctx, global);
+    if (JS_IsFunction(ctx, hook)) {
+        JSValue argv[3], ret;
+        argv[0] = (JSValue)promise;
+        argv[1] = (JSValue)reason;
+        argv[2] = JS_NewBool(ctx, is_handled);
+        ret = JS_Call(ctx, hook, JS_UNDEFINED, 3, argv);
+        if (JS_IsException(ret))
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, ret);
+    }
+    JS_FreeValue(ctx, hook);
     if (is_handled)
         return;
     s = JS_ToCString(ctx, reason);

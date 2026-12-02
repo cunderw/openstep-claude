@@ -13,6 +13,10 @@ export const zlib = {
   deflateSync: notSupported("zlib.deflateSync"), inflateRawSync: notSupported("zlib.inflateRawSync"), deflateRawSync: notSupported("zlib.deflateRawSync"),
   brotliDecompressSync: notSupported("zlib.brotliDecompressSync"), brotliCompressSync: notSupported("zlib.brotliCompressSync"),
   gunzip: notSupported("zlib.gunzip"), gzip: notSupported("zlib.gzip"), unzipSync: notSupported("zlib.unzipSync"),
+  // Classes: modules call util.inherits(X, zlib.Inflate) at load time (pngjs in the REPL). A missing class
+  // made the REPL module fail to load, and the UI stopped after the setup screens.
+  ...Object.fromEntries(["Inflate", "Deflate", "InflateRaw", "DeflateRaw", "Gunzip", "Gzip", "Unzip", "BrotliCompress", "BrotliDecompress"]
+    .map(n => [n, function () { notSupported("zlib." + n)(); }])),
   crc32: (data, v = 0) => { let c = ~v; const u = typeof data === "string" ? new TextEncoder().encode(data) : data; for (const b of u) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; },
 };
 

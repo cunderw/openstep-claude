@@ -124,6 +124,8 @@ OPENSTEP Terminal.app has no UTF-8, so the user interface needs a Mac terminal o
   - `fdreuse-entry.js`: a fetch that reuses the fd number of a closed child pipe.
   - `reset-entry.js URL...` with `rstserver.py PORT N`: fetch when the server resets the first N connections.
   - `tlsstall.js HOST STALL_MS [PHASE]`: a TLS GET with the event loop blocked during the handshake.
+- `xtest/rejection-entry.js listener|late|none`: unhandled promise rejections (bundle it with `NX_ENTRY`).
+  `listener` and `late` exit with code 0; `none` prints the stack and exits with code 1.
 - `xtest/spawn-entry.js`: child_process with bash. Bundle it with
   `NX_ENTRY=xtest/spawn-entry.js NX_OUT=build/spawn-test.mjs node bin/bundle.mjs`.
 
@@ -176,6 +178,11 @@ Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync
   round robin. Upstream starves sockets while a timer is overdue. A TLS handshake that stalls about 13 s is
   dropped by the server.
 - `NXNODE_NET_LOG=FILE` appends one line per fetch connection event (connect, read, handshake, error) with times.
+- zlib: the shim has no zlib, but it gives stub classes (for example `zlib.Inflate`). pngjs calls
+  `util.inherits(X, zlib.Inflate)` when cli.js loads it. Without the stub classes, that call failed and the interactive mode hung.
+- Unhandled promise rejections work as in Node: without an `unhandledRejection` listener, nxnode prints the stack
+  to stderr and exits with code 1. cli.js installs its own listener, so inside `claude` you do not see them.
+  Set `NXNODE_DEBUG_REJECTIONS=1` to print each unhandled rejection to stderr.
 
 - Random numbers: OPENSTEP has no `/dev/random`. The generator mixes timing jitter with `$HOME/.nxnode-seed`
   (64 bytes, replaced on each start). Put 64 random bytes from the Mac there before the first start.
