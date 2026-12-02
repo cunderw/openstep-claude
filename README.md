@@ -160,8 +160,9 @@ Each name therefore started 4 bytes late.
 The fix is in openstep-xtools: `nxcompat/include/dirent.h` sends every `readdir` call to `nx_readdir()`,
 which converts the entry. Rebuild nxcompat (`mkcompat`) and nxnode to get it. `os.readdir` then returns correct names.
 
-`rg.js` still checks for the fault. With an old nxnode, it reads the UFS directory file directly, and on another file system `rg` exits 2.
-With a fixed nxnode, it uses `os.readdir`.
+`rg.js` uses plain `os.readdir`. It keeps a UFS directory reader only as a fallback when `readdir` is broken
+(an nxnode built without the fix). That fallback works on UFS only; on another file system `rg` exits 2.
+In the guest, `rg.js` with the fixed `readdir` matched ripgrep in 15 of 15 cases.
 
 Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync` for DIR.
 `xtest/readdir-entry.js DIR` checks `fs.readdirSync` and `withFileTypes` (bundle it with `NX_ENTRY`).
