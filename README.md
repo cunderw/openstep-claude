@@ -190,6 +190,9 @@ Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync
 - Unhandled promise rejections work as in Node: without an `unhandledRejection` listener, nxnode prints the stack
   to stderr and exits with code 1. cli.js installs its own listener, so inside `claude` you do not see them.
   Set `NXNODE_DEBUG_REJECTIONS=1` to print each unhandled rejection to stderr.
+- OS name: `os.type()` returns `OPENSTEP`, and `os.version()` returns `OPENSTEP 4.2 (NeXT Mach 4.2)`.
+  The environment block of the prompt thus shows "OS Version: OPENSTEP 4.2".
+  `process.platform` stays `linux`, because code paths in cli.js depend on it.
 - `NXNODE_EXIT_LOG=FILE` appends one record per `process.exit`: the time, the pid, the exit code, the stdio state
   and the caller. Use it to find the cause of a silent exit.
 - stdin: a `read()` that returns `EAGAIN` or `EINTR` is not the end of input. The shim waits for the next read event.

@@ -8,9 +8,11 @@ const user = nx.userInfo();
 export const EOL = "\n";
 export const devNull = "/dev/null";
 export function platform() { return process.platform; }
-export function type() { return process.platform === "linux" ? "Linux" : uname.sysname; }
+// process.platform stays "linux" for cli.js code paths. type() and version() report the real system;
+// cli.js puts `${type()} ${release()}` in the prompt's "OS Version" line ("OPENSTEP 4.2").
+export function type() { return uname.sysname; }
 export function release() { return uname.release; }
-export function version() { return `${uname.sysname} ${uname.release}`; }
+export function version() { return `${uname.sysname} ${uname.release}` + (uname.sysname === "OPENSTEP" ? ` (NeXT Mach ${uname.release})` : ""); }
 export function arch() { return process.arch; }
 export function machine() { return uname.machine; }
 export function hostname() { return uname.nodename; }
