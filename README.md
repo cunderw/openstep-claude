@@ -107,6 +107,11 @@ The launcher does these steps:
 - It puts `/usr/local/lib/claude/bin` (the POSIX `which`) and `/usr/local/bin` first in `PATH`.
 - It sets `USE_BUILTIN_RIPGREP=0`, so cli.js uses `/usr/local/bin/rg`.
 - It sets `CLAUDE_CODE_GLOB_TIMEOUT_SECONDS=120` (you can override it).
+- It stops when root runs it with the `HOME` of another user. Files that root makes in `~/.claude` lock that user out.
+  Run `claude` as the owner of `HOME`, or set `HOME` to a directory of root.
+- It sets the model IDs for the aliases `opus`, `sonnet` and `haiku`: `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`.
+  To change them, set `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` or `ANTHROPIC_DEFAULT_HAIKU_MODEL` in the environment.
+- It sets `NXNODE_EXIT_LOG` to `$HOME/.claude/nxnode-exit.log` (you can override it).
 [openstep-dotfiles](https://github.com/cunderw/openstep-dotfiles) contains the bash setup.
 
 Start Claude Code from a Mac terminal through the guest PTY: `$NXGUEST shell`, then `claude`.
@@ -183,6 +188,19 @@ Tests: `xtest/readdir.js DIR` prints `os.readdir` and the shim's `fs.readdirSync
 - Unhandled promise rejections work as in Node: without an `unhandledRejection` listener, nxnode prints the stack
   to stderr and exits with code 1. cli.js installs its own listener, so inside `claude` you do not see them.
   Set `NXNODE_DEBUG_REJECTIONS=1` to print each unhandled rejection to stderr.
+- `NXNODE_EXIT_LOG=FILE` appends one record per `process.exit`: the time, the pid, the exit code, the stdio state
+  and the caller. Use it to find the cause of a silent exit.
+- stdin: a `read()` that returns `EAGAIN` or `EINTR` is not the end of input. The shim waits for the next read event.
+  Before this fix, stdin ended, and cli.js exited with code 129 ("orphan_detected") within 30 s, without a message.
+- tty and `O_NONBLOCK`: OPENSTEP ignores `O_NONBLOCK` in `open()` on a tty. Ink opens `/dev/tty` that way at exit
+  to drain it, so each read blocked until a key press, and `/exit` hung. Non-blocking mode belongs to the tty,
+  and stdin and the shell share it. So `fs.readSync` sets it only around each read of such an fd.
+- `rmdir`: OPENSTEP libc `remove()` only unlinks, and it fails on a directory. Thus `fs.rmdirSync` failed with `EPERM`.
+  The openstep-xtools nxcompat layer gives `nx_remove()`, which follows POSIX. Rebuild nxcompat and nxnode to get it.
+- Intl: the spec lets you call `Intl.DateTimeFormat`, `Intl.NumberFormat` and `Intl.Collator` without `new`,
+  and cli.js does. An ES class throws then, so the shim wraps these three in a Proxy that adds `new`.
+- Time zone: `Intl.DateTimeFormat().resolvedOptions().timeZone` uses `$TZ`. Without `$TZ`, it uses the target of
+  `/etc/localtime` or `/etc/zoneinfo/localtime`. Without that link, it uses the current UTC offset as an `Etc/GMT` zone.
 
 - Random numbers: OPENSTEP has no `/dev/random`. The generator mixes timing jitter with `$HOME/.nxnode-seed`
   (64 bytes, replaced on each start). Put 64 random bytes from the Mac there before the first start.

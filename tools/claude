@@ -2,6 +2,20 @@
 # claude: Claude Code 2.1.112 on QuickJS (nxnode). See /usr/local/lib/claude.
 TERM=${TERM:-xterm-256color}; export TERM
 HOME=${HOME:-/me}; export HOME
+# Root must not run with another user's HOME: files that root creates in ~/.claude lock that user out.
+if [ "`id -u`" = 0 ] && [ -d "$HOME" ]; then
+  owner=`ls -ld "$HOME" | awk '{print $3}'`
+  if [ "$owner" != root ]; then
+    echo "claude: you are root, but HOME=$HOME belongs to $owner. Run claude as $owner, or set HOME to a directory of root." >&2
+    exit 1
+  fi
+fi
+# Model aliases (opus, sonnet, haiku) map to these IDs. Set a variable in the environment to change it.
+ANTHROPIC_DEFAULT_OPUS_MODEL=${ANTHROPIC_DEFAULT_OPUS_MODEL:-claude-opus-5-5}; export ANTHROPIC_DEFAULT_OPUS_MODEL
+ANTHROPIC_DEFAULT_SONNET_MODEL=${ANTHROPIC_DEFAULT_SONNET_MODEL:-claude-sonnet-5-5}; export ANTHROPIC_DEFAULT_SONNET_MODEL
+ANTHROPIC_DEFAULT_HAIKU_MODEL=${ANTHROPIC_DEFAULT_HAIKU_MODEL:-claude-haiku-5-5}; export ANTHROPIC_DEFAULT_HAIKU_MODEL
+# A silent exit leaves a line (exit code and caller) in this file.
+NXNODE_EXIT_LOG=${NXNODE_EXIT_LOG:-$HOME/.claude/nxnode-exit.log}; export NXNODE_EXIT_LOG
 PATH=/usr/local/lib/claude/bin:/usr/local/bin:$PATH; export PATH
 if [ -x /usr/local/bin/bash ]; then SHELL=/usr/local/bin/bash; export SHELL; fi
 # Grep and Glob: use /usr/local/bin/rg (rg.js), found with the POSIX "which" in /usr/local/lib/claude/bin.

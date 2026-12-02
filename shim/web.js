@@ -1,5 +1,5 @@
 // web.js: web platform globals (TextEncoder, events, AbortController, structuredClone, Intl subset).
-import { utf8Encode, utf8Decode } from "./core.js";
+import { utf8Encode, utf8Decode, os } from "./core.js";
 
 // ---------- TextEncoder / TextDecoder ----------
 
@@ -235,9 +235,26 @@ class Segmenter {
   static supportedLocalesOf() { return ["en-US"]; }
 }
 
+// Local time zone: $TZ, else the target of the zoneinfo "localtime" link (OPENSTEP: /etc/zoneinfo/localtime
+// -> US/Central), else the current UTC offset as an Etc/GMT zone, else UTC.
+let localZone;
+function localTimeZone() {
+  if (localZone) return localZone;
+  const tz = globalThis.process?.env?.TZ;
+  if (tz) return (localZone = tz.replace(/^:/, ""));
+  for (const p of ["/etc/localtime", "/etc/zoneinfo/localtime"]) {
+    try {
+      const [t, err] = os.readlink(p);
+      if (!err && t) return (localZone = t.replace(/^.*zoneinfo\//, ""));
+    } catch {}
+  }
+  const h = new Date().getTimezoneOffset() / 60;
+  return (localZone = Number.isInteger(h) && h !== 0 ? `Etc/GMT${h > 0 ? "+" : "-"}${Math.abs(h)}` : "UTC");
+}
+
 class DateTimeFormat {
   constructor(locale, opts = {}) { this.opts = opts; }
-  resolvedOptions() { return { locale: "en-US", calendar: "gregory", numberingSystem: "latn", timeZone: globalThis.process?.env?.TZ || "UTC", ...this.opts }; }
+  resolvedOptions() { return { locale: "en-US", calendar: "gregory", numberingSystem: "latn", timeZone: localTimeZone(), ...this.opts }; }
   format(d = new Date()) { return new Date(d).toLocaleString(); }
   formatToParts(d = new Date()) { return [{ type: "literal", value: this.format(d) }]; }
   static supportedLocalesOf() { return ["en-US"]; }
@@ -322,8 +339,12 @@ class ListFormat {
   }
 }
 
+// The spec lets DateTimeFormat, NumberFormat and Collator be called without `new`
+// (cli.js calls Intl.DateTimeFormat()). An ES class throws then, so a Proxy turns the call into `new`.
+const callable = C => new Proxy(C, { apply: (target, self, args) => new target(...args) });
 export const Intl = {
-  Segmenter, DateTimeFormat, NumberFormat, Collator, PluralRules, RelativeTimeFormat, ListFormat,
+  Segmenter, DateTimeFormat: callable(DateTimeFormat), NumberFormat: callable(NumberFormat), Collator: callable(Collator),
+  PluralRules, RelativeTimeFormat, ListFormat,
   getCanonicalLocales: l => (l === undefined ? [] : [].concat(l)),
   supportedValuesOf: () => [],
 };

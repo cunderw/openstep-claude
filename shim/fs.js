@@ -120,18 +120,28 @@ export function appendFileSync(p, data, o = {}) {
   writeFileSync(p, data, { ...(typeof o === "string" ? { encoding: o } : o), flag: "a" });
 }
 
+// A tty opened with O_NONBLOCK (Ink drains /dev/tty this way at exit): OPENSTEP ignores the open
+// flag on a tty, so each read blocked until a key press and /exit hung. Non-blocking mode is a
+// property of the tty, shared with stdin and the shell, so readSync sets it only around each read.
+const nonBlockTtys = new Set();
 export function openSync(p, flags = "r", mode = 0o666) {
   p = pathOf(p);
-  const fd = os.open(p, flagsOf(flags), mode);
+  const fl = flagsOf(flags);
+  const fd = os.open(p, fl, mode);
   if (fd < 0) throw sysError(-fd, "open", p);
+  if (fl & 4 && os.isatty(fd)) nonBlockTtys.add(fd);
   return fd;
 }
-export function closeSync(fd) { os.close(fd); }
+export function closeSync(fd) { nonBlockTtys.delete(fd); os.close(fd); }
 export function readSync(fd, buf, off = 0, len, pos) {
   if (typeof off === "object" && off !== null) ({ offset: off = 0, length: len, position: pos } = off);
   len ??= buf.byteLength - off;
   if (pos !== undefined && pos !== null) os.seek(fd, pos, std.SEEK_SET);
-  const n = os.read(fd, buf.buffer, buf.byteOffset + off, len);
+  let n;
+  if (nonBlockTtys.has(fd)) {
+    nx.setNonBlock(fd, true);
+    try { n = os.read(fd, buf.buffer, buf.byteOffset + off, len); } finally { nx.setNonBlock(fd, false); }
+  } else n = os.read(fd, buf.buffer, buf.byteOffset + off, len);
   if (n < 0) throw sysError(-n, "read");
   return n;
 }

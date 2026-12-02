@@ -69,6 +69,9 @@ function makeStdin() {
       os.setReadHandler(0, () => {
         const buf = new ArrayBuffer(4096);
         const n = os.read(0, buf, 0, buf.byteLength);
+        // EAGAIN (35, 11) and EINTR (4) are not end of input. Before, they ended stdin, and
+        // cli.js then exits with code 129 ("orphan_detected") within 30 s, without a message.
+        if (n === -35 || n === -11 || n === -4) return;
         if (n <= 0) { os.setReadHandler(0, null); reading = false; r.push(null); return; }
         if (!r.push(new Uint8Array(buf, 0, n))) { os.setReadHandler(0, null); reading = false; }
       });
@@ -90,6 +93,20 @@ function makeStdin() {
   const origPause = r.pause.bind(r);
   r.pause = () => { origPause(); os.setReadHandler(0, null); reading = false; return r; };
   return r;
+}
+
+// NXNODE_EXIT_LOG=FILE: append one record per process.exit (time, pid, code, stdio state, caller).
+function logExit(code) {
+  const file = std.getenv("NXNODE_EXIT_LOG");
+  if (!file) return;
+  try {
+    const f = std.open(file, "a");
+    if (!f) return;
+    const st = `stdin.readable=${stdin ? stdin.readable : "-"} stdout.writable=${stdout ? stdout.writable : "-"}`;
+    const where = (new Error().stack || "").split("\n").slice(1, 9).join("\n");
+    f.puts(`${new Date().toISOString()} pid=${os.getpid()} exit=${code} ${st}\n${where}\n`);
+    f.close();
+  } catch {}
 }
 
 // ---------- process ----------
@@ -154,6 +171,7 @@ Object.assign(process, {
   },
   exit(code) {
     if (code !== undefined) exitCode = code;
+    logExit(exitCode ?? 0);
     if (!exiting) {
       exiting = true;
       try { process.emit("exit", exitCode ?? 0); } catch {}
