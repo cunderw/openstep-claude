@@ -1,0 +1,10 @@
+import "../shim/globals-early.js";
+import "../shim/globals.js";
+import { spawn, execFileSync, spawnSync } from "../shim/child_process.js";
+console.log("sync:", execFileSync("/usr/local/bin/bash", ["-c", "echo sync $((6*7))"], { encoding: "utf8" }).trim());
+const r = spawnSync("/usr/local/bin/bash", ["-c", "echo err >&2; exit 3"], { encoding: "utf8" });
+console.log("spawnSync status:", r.status, "stderr:", r.stderr.trim());
+const c = spawn("/usr/local/bin/bash", ["-c", "for i in 1 2 3; do echo line $i; done; exit 5"]);
+let out = "";
+c.stdout.on("data", d => (out += d));
+c.on("close", code => { console.log("async:", JSON.stringify(out), "code:", code); });

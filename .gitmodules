@@ -1,0 +1,4 @@
+[submodule "quickjs-ng"]
+	path = quickjs-ng
+	url = https://github.com/cunderw/quickjs.git
+	branch = openstep

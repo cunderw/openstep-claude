@@ -1,0 +1,7 @@
+#!/bin/sh
+# /usr/local/bin/claude: start Claude Code on OPENSTEP 4.2 (nxnode + claude.qbc).
+TERM=${TERM:-xterm-256color}; export TERM
+HOME=${HOME:-/me}; export HOME
+PATH=/usr/local/bin:$PATH; export PATH
+if [ -x /usr/local/bin/bash ]; then SHELL=/usr/local/bin/bash; export SHELL; fi
+exec /usr/local/lib/claude/nxnode /usr/local/lib/claude/claude.qbc "$@"

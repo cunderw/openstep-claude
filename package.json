@@ -1,0 +1,23 @@
+{
+  "name": "openstep-claude",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node compatibility layer and QuickJS host that run Claude Code 2.1.112 on OPENSTEP 4.2",
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "bundle": "node bin/bundle.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "buffer": "^6.0.3",
+    "events": "^3.3.0",
+    "path-browserify": "^1.0.1",
+    "readable-stream": "^4.8.0",
+    "string_decoder": "^1.4.0",
+    "web-streams-polyfill": "^4.5.1",
+    "whatwg-url": "^17.3.0"
+  }
+}

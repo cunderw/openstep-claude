@@ -1,0 +1,87 @@
+diff --git a/cutils.h b/cutils.h
+index 2da3cc6..332e4fc 100644
+--- a/cutils.h
++++ b/cutils.h
+@@ -62,7 +62,7 @@ extern "C" {
+ #include <windows.h>
+ #include <process.h> // _beginthread
+ #endif
+-#if !defined(_WIN32) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__DJGPP)
++#if !defined(_WIN32) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !(defined(__DJGPP) || defined(__NeXT__))
+ #include <errno.h>
+ #include <pthread.h>
+ #endif
+@@ -892,7 +892,7 @@ static inline int js_exepath(char* buffer, size_t* size);
+ 
+ /* Cross-platform threading APIs. */
+ 
+-#if defined(EMSCRIPTEN) || defined(__wasi__) || defined(__DJGPP)
++#if defined(EMSCRIPTEN) || defined(__wasi__) || (defined(__DJGPP) || defined(__NeXT__))
+ 
+ #define JS_HAVE_THREADS 0
+ 
+@@ -1937,7 +1937,7 @@ gen:
+         len -= n;
+     }
+     return 0;
+-#elif defined(__DJGPP)
++#elif (defined(__DJGPP) || defined(__NeXT__))
+     // no entropy source, the clock has to do
+     uint64_t x = js__gettimeofday_us() | 1;
+     while (len > 0) {
+diff --git a/quickjs-libc.c b/quickjs-libc.c
+index 16f193b..5efb9f2 100644
+--- a/quickjs-libc.c
++++ b/quickjs-libc.c
+@@ -77,6 +77,11 @@ typedef sig_t sighandler_t;
+ #define environ (*_NSGetEnviron())
+ #endif
+ 
++#if defined(__NeXT__)
++typedef void (*sighandler_t)(int);
++extern char **environ;
++#endif
++
+ #ifdef __sun
+ typedef void (*sighandler_t)(int);
+ extern char **environ;
+@@ -3277,7 +3282,7 @@ static JSValue js_os_stat(JSContext *ctx, JSValueConst this_val,
+                                   JS_NewInt64(ctx, st.st_blocks),
+                                   JS_PROP_C_W_E);
+ #endif
+-#if defined(_WIN32)
++#if defined(_WIN32) || defined(__NeXT__)
+         JS_DefinePropertyValueStr(ctx, obj, "atime",
+                                   JS_NewInt64(ctx, (int64_t)st.st_atime * 1000),
+                                   JS_PROP_C_W_E);
+@@ -3581,7 +3586,7 @@ static int my_execvpe(const char *filename, char **argv, char **envp)
+ 
+ static void (*js_os_exec_closefrom)(int);
+ 
+-#if !defined(EMSCRIPTEN) && !defined(__wasi__)
++#if !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__NeXT__)
+ 
+ static js_once_t js_os_exec_once = JS_ONCE_INIT;
+ 
+@@ -3747,7 +3752,7 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
+ 
+     }
+ 
+-#if !defined(EMSCRIPTEN) && !defined(__wasi__)
++#if !defined(EMSCRIPTEN) && !defined(__wasi__) && !defined(__NeXT__)
+     // should happen pre-fork because it calls dlsym()
+     // and that's not an async-signal-safe function
+     js_once(&js_os_exec_once, js_os_exec_once_init);
+diff --git a/quickjs.c b/quickjs.c
+index 33a2602..bf97c56 100644
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -72,7 +72,7 @@
+ // atomic_store etc. are completely busted in recent versions of tcc;
+ // somehow the compiler forgets to load |ptr| into %rdi when calling
+ // the __atomic_*() helpers in its lib/stdatomic.c and lib/atomic.S
+-#if !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !defined(__DJGPP)
++#if !defined(__TINYC__) && !defined(EMSCRIPTEN) && !defined(__wasi__) && !__STDC_NO_ATOMICS__ && !(defined(__DJGPP) || defined(__NeXT__))
+ #include "quickjs-c-atomics.h"
+ #define CONFIG_ATOMICS
+ #endif

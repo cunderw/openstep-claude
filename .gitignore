@@ -1,0 +1,16 @@
+# Anthropic's cli.js and its package: fetched by fetch-cli.sh, never committed.
+/pkg/
+cli.js
+# Build output and generated files.
+/build/
+*.qbc
+/shim/gen/
+/shim/registry.js
+# Fetched dependencies.
+/node_modules/
+/third_party/
+# Local experiments.
+/trace/
+/work/
+.nxnode-seed
+.DS_Store
