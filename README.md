@@ -21,6 +21,7 @@ Do not publish `build/claude.mjs` or `claude.qbc`. Both contain `cli.js`.
 | [openstep-xtools](https://github.com/cunderw/openstep-xtools) | Cross toolchain (clang on the Mac, assembler and linker in the guest). |
 | [openstep-claude](https://github.com/cunderw/openstep-claude) | This repository. |
 | [openstep-dotfiles](https://github.com/cunderw/openstep-dotfiles) | bash setup and a cron job runner for the guest. |
+| [openstep-clipsync](https://github.com/cunderw/openstep-clipsync) | Shared clipboard for the Mac and the guest. |
 
 ## Layout
 
