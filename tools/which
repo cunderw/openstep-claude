@@ -1,0 +1,18 @@
+#!/bin/sh
+# which NAME...: print the path of each NAME found in $PATH. Exit 1 if a NAME is not found.
+# The launcher puts this file first in PATH. /usr/ucb/which (csh) reads ~/.cshrc and always exits 0.
+rc=0
+for n in "$@"; do
+  case "$n" in
+  */*) if [ -f "$n" -a -x "$n" ]; then echo "$n"; else rc=1; fi; continue;;
+  esac
+  found=
+  oifs=$IFS; IFS=:
+  for d in $PATH; do
+    if [ -z "$d" ]; then d=.; fi
+    if [ -f "$d/$n" -a -x "$d/$n" ]; then found="$d/$n"; break; fi
+  done
+  IFS=$oifs
+  if [ -n "$found" ]; then echo "$found"; else rc=1; fi
+done
+exit $rc

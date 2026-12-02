@@ -1,0 +1,10 @@
+#!/bin/sh
+# claude: Claude Code 2.1.112 on QuickJS (nxnode). See /usr/local/lib/claude.
+TERM=${TERM:-xterm-256color}; export TERM
+HOME=${HOME:-/me}; export HOME
+PATH=/usr/local/lib/claude/bin:/usr/local/bin:$PATH; export PATH
+if [ -x /usr/local/bin/bash ]; then SHELL=/usr/local/bin/bash; export SHELL; fi
+# Grep and Glob: use /usr/local/bin/rg (rg.js), found with the POSIX "which" in /usr/local/lib/claude/bin.
+USE_BUILTIN_RIPGREP=0; export USE_BUILTIN_RIPGREP
+CLAUDE_CODE_GLOB_TIMEOUT_SECONDS=${CLAUDE_CODE_GLOB_TIMEOUT_SECONDS:-120}; export CLAUDE_CODE_GLOB_TIMEOUT_SECONDS
+exec /usr/local/lib/claude/nxnode /usr/local/lib/claude/claude.qbc "$@"

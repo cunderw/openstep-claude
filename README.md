@@ -32,9 +32,11 @@ Do not publish `build/claude.mjs` or `claude.qbc`. Both contain `cli.js`.
 | `host/build-mac.sh` | Builds `build/mac/nxnode` for tests on the Mac. |
 | `shim/` | Node compatibility layer: process, fs, child_process, crypto, os, path, util, url, streams, events, timers, fetch over `nx`, web globals, an Intl subset. |
 | `bin/bundle.mjs` | Bundles `cli.js` with `shim/` into `build/claude.mjs` (esbuild). |
-| `install/claude` | Launcher. Install it in the guest as `/usr/local/bin/claude`. |
-| `install/sha256sum`, `install/sha256sum.js` | `sha256sum` for the guest: a wrapper and a QuickJS script. openstep-pkg needs it. |
-| `xtest/` | Test scripts: `smoke.js`, `math.js`, `tls.js`, `spawn-entry.js`. |
+| `tools/claude` | Launcher. Install it in the guest as `/usr/local/bin/claude`. |
+| `tools/rg.js`, `tools/rg` | A ripgrep subset in JavaScript for the Grep and Glob tools, and its wrapper. |
+| `tools/which` | A POSIX `which`. It replaces `/usr/ucb/which` for cli.js. |
+| `tools/sha256sum`, `tools/sha256sum.js` | `sha256sum` for the guest: a wrapper and a QuickJS script. openstep-pkg needs it. |
+| `xtest/` | Test scripts: `smoke.js`, `math.js`, `tls.js`, `spawn-entry.js`, and the `rg` tests `rg-*.sh`. |
 | `quickjs-ng/` | Git submodule: [cunderw/quickjs](https://github.com/cunderw/quickjs), branch `openstep` (quickjs-ng with the OPENSTEP changes). |
 | `patches/quickjs-ng-openstep.patch` | The same OPENSTEP changes as a patch against upstream quickjs-ng. |
 | `fetch-cli.sh` | Downloads Claude Code 2.1.112 from npm into `pkg/package/`. |
@@ -84,15 +86,26 @@ $NXGUEST 'cd /me/build && nxnode/nxnode --compile claude.mjs claude.qbc'   # abo
 ## Install in the guest
 
 ```sh
-$NXGUEST 'mkdir -p /usr/local/lib/claude && cp /me/build/nxnode/nxnode /me/build/claude.qbc /usr/local/lib/claude/'
-$NXGUEST put $PWD/install/claude /usr/local/bin/claude
-$NXGUEST put $PWD/install/sha256sum.js /usr/local/lib/claude/sha256sum.js
-$NXGUEST put $PWD/install/sha256sum /usr/local/bin/sha256sum
-$NXGUEST 'chmod 755 /usr/local/bin/claude /usr/local/bin/sha256sum'
+$NXGUEST 'for d in /usr/local/lib/claude /usr/local/lib/claude/bin; do [ -d $d ] || mkdir $d; done'
+$NXGUEST 'cp /me/build/nxnode/nxnode /me/build/claude.qbc /usr/local/lib/claude/'
+$NXGUEST put $PWD/tools/claude /usr/local/bin/claude
+$NXGUEST put $PWD/tools/rg /usr/local/bin/rg
+$NXGUEST put $PWD/tools/rg.js /usr/local/lib/claude/rg.js
+$NXGUEST put $PWD/tools/which /usr/local/lib/claude/bin/which
+$NXGUEST put $PWD/tools/sha256sum /usr/local/bin/sha256sum
+$NXGUEST put $PWD/tools/sha256sum.js /usr/local/lib/claude/sha256sum.js
+$NXGUEST 'cd /usr/local && chmod 755 bin/claude bin/rg bin/sha256sum lib/claude/bin/which && chmod 644 lib/claude/rg.js lib/claude/sha256sum.js'
 ```
 
-After each rebuild, copy `nxnode` and `claude.qbc` again.
-The launcher sets `TERM`, `HOME` and `PATH`. It sets `SHELL` to `/usr/local/bin/bash` if that file exists.
+OPENSTEP `mkdir` has no `-p`. Guest root has umask 077, so set the modes after each copy.
+After each rebuild, copy `nxnode` and `claude.qbc` again. Back up the old files first.
+
+The launcher does these steps:
+
+- It sets `TERM`, `HOME` and `SHELL` (`/usr/local/bin/bash` if that file exists).
+- It puts `/usr/local/lib/claude/bin` (the POSIX `which`) and `/usr/local/bin` first in `PATH`.
+- It sets `USE_BUILTIN_RIPGREP=0`, so cli.js uses `/usr/local/bin/rg`.
+- It sets `CLAUDE_CODE_GLOB_TIMEOUT_SECONDS=120` (you can override it).
 [openstep-dotfiles](https://github.com/cunderw/openstep-dotfiles) contains the bash setup.
 
 Start Claude Code from a Mac terminal through the guest PTY: `$NXGUEST shell`, then `claude`.
@@ -106,6 +119,37 @@ OPENSTEP Terminal.app has no UTF-8, so the user interface needs a Mac terminal o
 - `xtest/tls.js [HOST]`: TLS handshake and an HTTP GET.
 - `xtest/spawn-entry.js`: child_process with bash. Bundle it with
   `NX_ENTRY=xtest/spawn-entry.js NX_OUT=build/spawn-test.mjs node bin/bundle.mjs`.
+
+## Grep and Glob (rg.js)
+
+cli.js runs `rg` (ripgrep) for its Grep and Glob tools. The npm package has no ripgrep binary for OPENSTEP.
+`tools/rg.js` is a ripgrep 14.1.1 subset in JavaScript. It runs on nxnode.
+
+- cli.js finds `rg` with `which rg`. `/usr/ucb/which` is a csh script: it reads `~/.cshrc` and always exits 0.
+  When it finds nothing, it prints "no rg in ...", and cli.js then uses that text as the command. `tools/which` replaces it.
+- The subset: `--files`, `-l`, `-c`, `-n`, `-i`, `-A/-B/-C`, `-e`, `-U --multiline-dotall`, `--glob`, `--type`,
+  `--hidden`, `--no-ignore`, `--no-ignore-vcs`, `--follow`, `--max-depth`, `--max-columns`, `--sort=modified`, `--version`.
+  It reads `.gitignore` (only in a git work tree), `.ignore`, `.rgignore` and `.git/info/exclude`.
+- Gaps: it does not read the global git excludes file. In a file with invalid UTF-8, `.` also matches the invalid bytes.
+  `--sort=modified` orders files with the same mtime (millisecond) by path.
+  Negated POSIX classes (`[[:^alpha:]]`), negated nested classes and the flags `x` and `U` stop with exit 2.
+- The startup loader of `.claude/*.md` files gives `rg` 3 s. Under a high guest load, one call timed out once.
+- The `--type` table is the list of default file types from ripgrep 14.1.1 (MIT or Unlicense).
+
+Tests:
+
+- `xtest/rg-cmp.sh CWD sort|nosort ARGS...` compares the output and exit code of `rg.js` with the ripgrep binary
+  in the cli.js package, on the Mac. It needs `build/mac/nxnode` and `pkg/package` (or set `NXNODE` and `RG`).
+- `xtest/rg-guest-test.sh` runs the cli.js argument sets in the guest on `/usr/local/openstep-pkg`. Outputs go to `/tmp/rgout`.
+- `xtest/rg-guest-cmp.sh` compares those outputs with ripgrep on a Mac copy of the same tree (set `RGCMP`).
+  On 2026-12-02 all 15 guest outputs were byte-identical to ripgrep.
+
+## Known bug: os.readdir in the guest
+
+`os.readdir` in the guest nxnode returns wrong names, so `fs.readdirSync` is wrong too.
+The sysroot `struct dirent` has `d_off` before `d_fileno`, but libc `readdir` returns the 4.3BSD `struct direct`.
+Each name therefore starts 4 bytes late.
+`rg.js` finds this fault and then reads the UFS directory file directly. On another file system `rg` exits 2.
 
 ## Notes
 
