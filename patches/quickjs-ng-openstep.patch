@@ -30,23 +30,27 @@ index 2da3cc6..332e4fc 100644
      uint64_t x = js__gettimeofday_us() | 1;
      while (len > 0) {
 diff --git a/docs/docs/stdlib.md b/docs/docs/stdlib.md
-index f579760..0ca66ca 100644
+index f579760..078a4c7 100644
 --- a/docs/docs/stdlib.md
 +++ b/docs/docs/stdlib.md
-@@ -127,6 +127,11 @@ Return the TTY size as `[width, height]` or `null` if not available.
+@@ -126,7 +126,14 @@ Return the TTY size as `[width, height]` or `null` if not available.
+ 
  ### `ttySetRaw(fd)`
  
- Set the TTY in raw mode.
-+The first call saves the TTY modes. The process restores them at exit, also on `SIGINT`, `SIGTERM` and `SIGHUP` with the default action.
+-Set the TTY in raw mode.
++Set the TTY in raw mode. Raw mode clears `ISIG`, so Ctrl-C arrives as the byte `0x03` and sends no signal.
++The call saves the TTY modes when no saved modes are pending, that is on the first call after the start or after a `ttyRestore`.
++The process restores the saved modes at exit, also on `SIGINT`, `SIGTERM` and `SIGHUP` with the default action.
 +
 +### `ttyRestore(fd)`
 +
-+Put back the TTY modes that the first `ttySetRaw(fd)` saved (POSIX only).
++Put back the TTY modes that `ttySetRaw(fd)` saved, `ISIG` included, and clear them (POSIX only).
++The next `ttySetRaw(fd)` saves the modes again.
  
  ### `remove(filename)`
  
 diff --git a/quickjs-libc.c b/quickjs-libc.c
-index 16f193b..5c05ded 100644
+index 16f193b..dad4e9b 100644
 --- a/quickjs-libc.c
 +++ b/quickjs-libc.c
 @@ -77,6 +77,11 @@ typedef sig_t sighandler_t;
@@ -61,15 +65,16 @@ index 16f193b..5c05ded 100644
  #ifdef __sun
  typedef void (*sighandler_t)(int);
  extern char **environ;
-@@ -2196,14 +2201,53 @@ static JSValue js_os_ttyGetWinSize(JSContext *ctx, JSValueConst this_val,
+@@ -2196,14 +2201,66 @@ static JSValue js_os_ttyGetWinSize(JSContext *ctx, JSValueConst this_val,
      }
  }
  
-+/* nxnode: the first ttySetRaw saves the modes of the tty. ttyRestore and the exit
-+   handlers put them back. A second ttySetRaw must not save again: it would save the
-+   raw modes and restore them at exit. */
++/* nxnode: ttySetRaw saves the modes of the tty when no saved modes are pending.
++   ttyRestore and the exit handlers put them back and clear them. A second ttySetRaw
++   without a restore between must not save again: it would save the raw modes and
++   restore them at exit. */
  static struct termios oldtty;
-+static int oldtty_fd = -1;       /* fd of the saved modes, -1: nothing saved */
++static volatile sig_atomic_t oldtty_fd = -1; /* fd of the saved modes, -1: nothing saved */
 +static int tty_hooks_installed;
 +
 +static void tty_restore_saved(void)
@@ -95,10 +100,22 @@ index 16f193b..5c05ded 100644
 +    kill(getpid(), sig);
 +}
 +
++/* Ask for the disposition of a signal without a change. OPENSTEP 4.2 has no sigaction
++   in libc, only the BSD sigvec. */
++static int tty_signal_is_default(int sig)
++{
++#if defined(__NeXT__)
++    struct sigvec sv;
++    return sigvec(sig, NULL, &sv) == 0 && sv.sv_handler == SIG_DFL;
++#else
++    struct sigaction sa;
++    return sigaction(sig, NULL, &sa) == 0 && sa.sa_handler == SIG_DFL;
++#endif
++}
++
 +static void tty_install_hooks(void)
 +{
 +    static const int sigs[] = { SIGINT, SIGTERM, SIGHUP };
-+    sighandler_t old;
 +    size_t i;
 +
 +    if (tty_hooks_installed)
@@ -106,10 +123,10 @@ index 16f193b..5c05ded 100644
 +    tty_hooks_installed = 1;
 +    atexit(term_exit);
 +    for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
-+        /* Keep a handler or an ignore that the program set already. */
-+        old = signal(sigs[i], tty_signal_exit);
-+        if (old != SIG_DFL)
-+            signal(sigs[i], old);
++        /* Keep a handler or an ignore that the program set already. Ask for the
++           disposition first, so that no signal can reach tty_signal_exit by mistake. */
++        if (tty_signal_is_default(sigs[i]))
++            signal(sigs[i], tty_signal_exit);
 +    }
  }
  
@@ -117,19 +134,29 @@ index 16f193b..5c05ded 100644
  static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
  {
-@@ -2215,7 +2259,10 @@ static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
+@@ -2214,13 +2271,18 @@ static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
+         return JS_EXCEPTION;
  
      memset(&tty, 0, sizeof(tty));
-     tcgetattr(fd, &tty);
+-    tcgetattr(fd, &tty);
 -    oldtty = tty;
-+    if (oldtty_fd < 0) {
++    /* Save the modes only if tcgetattr works. A non-tty fd must not claim oldtty_fd. */
++    if (tcgetattr(fd, &tty) == 0 && oldtty_fd < 0) {
 +        oldtty = tty;
 +        oldtty_fd = fd;
 +    }
  
      tty.c_iflag &= ~(IGNBRK|BRKINT|PARMRK|ISTRIP
                            |INLCR|IGNCR|ICRNL|IXON);
-@@ -2228,7 +2275,21 @@ static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
+     tty.c_oflag |= OPOST;
+-    tty.c_lflag &= ~(ECHO|ECHONL|ICANON|IEXTEN);
++    /* nxnode: ISIG off, as Node's setRawMode does. Ctrl-C arrives as the byte 0x03 and
++       does not send SIGINT to the foreground group. ttyRestore brings ISIG back. */
++    tty.c_lflag &= ~(ECHO|ECHONL|ICANON|IEXTEN|ISIG);
+     tty.c_cflag &= ~(CSIZE|PARENB);
+     tty.c_cflag |= CS8;
+     tty.c_cc[VMIN] = 1;
+@@ -2228,7 +2290,21 @@ static JSValue js_os_ttySetRaw(JSContext *ctx, JSValueConst this_val,
  
      tcsetattr(fd, TCSANOW, &tty);
  
@@ -138,7 +165,7 @@ index 16f193b..5c05ded 100644
 +    return JS_UNDEFINED;
 +}
 +
-+/* os.ttyRestore(fd): put back the modes that the first ttySetRaw saved.
++/* os.ttyRestore(fd): put back the modes that ttySetRaw saved, ISIG included.
 +   The next ttySetRaw saves the modes again. */
 +static JSValue js_os_ttyRestore(JSContext *ctx, JSValueConst this_val,
 +                                int argc, JSValueConst *argv)
@@ -152,7 +179,7 @@ index 16f193b..5c05ded 100644
      return JS_UNDEFINED;
  }
  
-@@ -2856,10 +2917,20 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
+@@ -2856,10 +2932,20 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
  {
      JSRuntime *rt = JS_GetRuntime(ctx);
      JSThreadState *ts = js_get_thread_state(rt);
@@ -174,7 +201,7 @@ index 16f193b..5c05ded 100644
  
      min_delay = timeout_ms;
  
-@@ -2880,11 +2951,16 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
+@@ -2880,11 +2966,16 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
          }
      }
  
@@ -193,7 +220,7 @@ index 16f193b..5c05ded 100644
          if (min_delay < 0)
              if (list_empty(&ts->os_rw_handlers) && list_empty(&ts->port_list))
                  return -1; /* no more events */
-@@ -2957,9 +3033,31 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
+@@ -2957,9 +3048,31 @@ static int js_os_poll_internal(JSContext *ctx, int timeout_ms, int flags)
          ret = -1;
          goto done;
      }
@@ -226,7 +253,7 @@ index 16f193b..5c05ded 100644
              r = (POLLERR|POLLHUP|POLLNVAL|POLLIN) * !JS_IsNull(rh->rw_func[0]);
              w = (POLLERR|POLLHUP|POLLNVAL|POLLOUT) * !JS_IsNull(rh->rw_func[1]);
              if (r & pfd->revents) {
-@@ -3277,7 +3375,7 @@ static JSValue js_os_stat(JSContext *ctx, JSValueConst this_val,
+@@ -3277,7 +3390,7 @@ static JSValue js_os_stat(JSContext *ctx, JSValueConst this_val,
                                    JS_NewInt64(ctx, st.st_blocks),
                                    JS_PROP_C_W_E);
  #endif
@@ -235,7 +262,7 @@ index 16f193b..5c05ded 100644
          JS_DefinePropertyValueStr(ctx, obj, "atime",
                                    JS_NewInt64(ctx, (int64_t)st.st_atime * 1000),
                                    JS_PROP_C_W_E);
-@@ -3581,7 +3679,7 @@ static int my_execvpe(const char *filename, char **argv, char **envp)
+@@ -3581,7 +3694,7 @@ static int my_execvpe(const char *filename, char **argv, char **envp)
  
  static void (*js_os_exec_closefrom)(int);
  
@@ -244,7 +271,7 @@ index 16f193b..5c05ded 100644
  
  static js_once_t js_os_exec_once = JS_ONCE_INIT;
  
-@@ -3747,7 +3845,7 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
+@@ -3747,7 +3860,7 @@ static JSValue js_os_exec(JSContext *ctx, JSValueConst this_val,
  
      }
  
@@ -253,7 +280,7 @@ index 16f193b..5c05ded 100644
      // should happen pre-fork because it calls dlsym()
      // and that's not an async-signal-safe function
      js_once(&js_os_exec_once, js_os_exec_once_init);
-@@ -4437,6 +4535,9 @@ static const JSCFunctionListEntry js_os_funcs[] = {
+@@ -4437,6 +4550,9 @@ static const JSCFunctionListEntry js_os_funcs[] = {
  #if !defined(__wasi__)
      JS_CFUNC_DEF("ttyGetWinSize", 1, js_os_ttyGetWinSize ),
      JS_CFUNC_DEF("ttySetRaw", 1, js_os_ttySetRaw ),

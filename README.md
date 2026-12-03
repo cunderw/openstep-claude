@@ -265,7 +265,7 @@ The sweep ran on the Mac with `build/mac/nxnode` and the haiku model. Grep and G
 The patch changes four quickjs-ng files (`cutils.h`, `quickjs-libc.c`, `quickjs.c`, `docs/docs/stdlib.md`). It adds `__NeXT__` to the
 platform checks: no pthreads, no threads, clock-based entropy, `sighandler_t` and `environ`, `st_atime` fields and no `closefrom`.
 It also makes the POSIX event loop fair: timer turns alternate with I/O turns, and ready fds are served round robin.
-`os.ttySetRaw` saves the tty modes on the first call only. `os.ttyRestore(fd)` puts them back. The process restores them at exit
+`os.ttySetRaw` saves the tty modes on the first raw call after the start or after a `os.ttyRestore`. It clears `ISIG`, so Ctrl-C arrives as the byte 0x03 (as in Node). `os.ttyRestore(fd)` puts the saved modes back. The process restores them at exit
 and on the default action of SIGINT, SIGTERM and SIGHUP. `process.stdin.setRawMode(false)` calls `os.ttyRestore`.
 
 `host/trust_anchors.h` contains 181 public root CA certificates from the Mozilla CA bundle, made with BearSSL's `brssl ta`.
