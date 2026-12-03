@@ -84,7 +84,7 @@ function makeStdin() {
   r.setRawMode = mode => {
     if (!r.isTTY) return r;
     if (mode && !r.isRaw) { os.ttySetRaw(0); r.isRaw = true; }
-    else if (!mode && r.isRaw) { try { nx.ttyRestore && nx.ttyRestore(0); } catch {} r.isRaw = false; }
+    else if (!mode && r.isRaw) { try { os.ttyRestore(0); } catch {} r.isRaw = false; }
     return r;
   };
   r.ref = () => r;

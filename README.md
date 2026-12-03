@@ -131,6 +131,9 @@ OPENSTEP Terminal.app has no UTF-8, so the user interface needs a Mac terminal o
   - `fdreuse-entry.js`: a fetch that reuses the fd number of a closed child pipe.
   - `reset-entry.js URL...` with `rstserver.py PORT N`: fetch when the server resets the first N connections.
   - `tlsstall.js HOST STALL_MS [PHASE]`: a TLS GET with the event loop blocked during the handshake.
+- `xtest/rawmode-test.sh NTREC NXNODE build/rawmode.mjs [sig]`: guest test. nxnode must give the tty back with its old modes after
+  `setRawMode` true/false/true and exit, or with `sig` after SIGTERM. `NTREC` is `tools/ntrec` of openstep-nexterm.
+  Bundle `xtest/rawmode-entry.js` with `NX_ENTRY`. The last line is `RAWMODE-PASS` or `RAWMODE-FAIL`.
 - `xtest/rejection-entry.js listener|late|none`: unhandled promise rejections (bundle it with `NX_ENTRY`).
   `listener` and `late` exit with code 0; `none` prints the stack and exits with code 1.
 - `xtest/spawnfile-entry.js SHELL 'COMMAND'`: the Bash tool pattern of cli.js. The child writes into a file that the
@@ -253,15 +256,17 @@ The sweep ran on the Mac with `build/mac/nxnode` and the haiku model. Grep and G
 
 | Dependency | Version | Licence | How you get it |
 |---|---|---|---|
-| [quickjs-ng](https://github.com/quickjs-ng/quickjs) | upstream commit `a36054a06bd66be22fc1d138e8b9a33791d8ac7e` plus the OPENSTEP changes (fork commit `21e4636`) | MIT | Git submodule `quickjs-ng/` ([cunderw/quickjs](https://github.com/cunderw/quickjs), branch `openstep`). Without git: `fetch-deps.sh` gets upstream and applies the patch. |
+| [quickjs-ng](https://github.com/quickjs-ng/quickjs) | upstream commit `a36054a06bd66be22fc1d138e8b9a33791d8ac7e` plus the OPENSTEP changes (fork commit `36f549a`) | MIT | Git submodule `quickjs-ng/` ([cunderw/quickjs](https://github.com/cunderw/quickjs), branch `openstep`). Without git: `fetch-deps.sh` gets upstream and applies the patch. |
 | [BearSSL](https://www.bearssl.org) | commit `7bea48e5e850ab4cafbe68d3765cdaba13a86d6f` | MIT | `fetch-deps.sh` |
 | musl 1.2.5, stb_sprintf | see openstep-xtools | MIT | openstep-xtools |
 | npm packages (esbuild, buffer, events, readable-stream and others) | `package-lock.json` | MIT and others | `npm ci` |
 | Claude Code `cli.js` | 2.1.112 | © Anthropic PBC, all rights reserved | `fetch-cli.sh` |
 
-The patch changes three quickjs-ng files (`cutils.h`, `quickjs-libc.c`, `quickjs.c`). It adds `__NeXT__` to the
+The patch changes four quickjs-ng files (`cutils.h`, `quickjs-libc.c`, `quickjs.c`, `docs/docs/stdlib.md`). It adds `__NeXT__` to the
 platform checks: no pthreads, no threads, clock-based entropy, `sighandler_t` and `environ`, `st_atime` fields and no `closefrom`.
 It also makes the POSIX event loop fair: timer turns alternate with I/O turns, and ready fds are served round robin.
+`os.ttySetRaw` saves the tty modes on the first call only. `os.ttyRestore(fd)` puts them back. The process restores them at exit
+and on the default action of SIGINT, SIGTERM and SIGHUP. `process.stdin.setRawMode(false)` calls `os.ttyRestore`.
 
 `host/trust_anchors.h` contains 181 public root CA certificates from the Mozilla CA bundle, made with BearSSL's `brssl ta`.
 The macOS file `/etc/ssl/cert.pem` does not have newer roots, for example SSL.com TLS ECC Root CA 2022
