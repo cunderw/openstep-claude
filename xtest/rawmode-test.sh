@@ -17,6 +17,9 @@ $NTREC -s 80x24 -u me -d $D -i $D/script -o $D/out /bin/sh -c \
 echo "nxnode `cat $D/rc`"
 echo "before:"; cat $D/before
 echo "after:"; cat $D/after
-if [ -s $D/before ] && cmp -s $D/before $D/after; then r=PASS; else r=FAIL; fi
+# The run must also end the way the entry script asks: 0, or 143 (SIGTERM) with "sig".
+# Without this check, an nxnode that cannot start leaves the tty untouched and passes.
+want=rc=0; if [ "$MODE" = sig ]; then want=rc=143; fi
+if [ -s $D/before ] && cmp -s $D/before $D/after && [ "`cat $D/rc`" = "$want" ]; then r=PASS; else r=FAIL; fi
 rm -rf $D
 echo RAWMODE-$r
